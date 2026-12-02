@@ -1,4 +1,6 @@
 """对象存储: Bucket 与文件管理。"""
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -57,10 +59,15 @@ async def download(account_id: int, bucket: str, name: str,
     def _gen():
         yield data
 
+    # 文件名进 Content-Disposition 前必须编码: 对象名是外部数据, 可能含
+    # 引号 / 分号 / 换行 / 非 ASCII, 直接拼会注入响应头 (改文件名、
+    # 响应拆分), 非 ASCII 还会让 Starlette 编码失败直接 500。
+    # 与 SFTP 下载同一做法: RFC 5987 filename*=UTF-8'' 编码。
+    filename = quote(name.split("/")[-1])
     return StreamingResponse(_gen(),
                              media_type="application/octet-stream",
                              headers={"Content-Disposition":
-                                      f"attachment; filename={name.split('/')[-1]}"})
+                                      f"attachment; filename*=UTF-8''{filename}"})
 
 
 @router.delete("/objects")
