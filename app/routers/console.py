@@ -3,7 +3,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, WebSocket
+from fastapi import APIRouter, Depends, HTTPException, WebSocket
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -75,9 +75,14 @@ async def vnc_create(data: VncIn, user: User = Depends(get_current_user)):
 
 @router.delete("/vnc-sessions/{sid}")
 async def vnc_delete(sid: str, user: User = Depends(get_current_user)):
-    sess = V.drop(sid)
-    if sess and sess.username == user.username:
-        await asyncio.to_thread(V.close_session, sess)
+    # 先验归属再销毁: 原先无条件 V.drop(sid), 任意登录用户凭会话 ID 就能
+    # 销毁他人会话, 且因归属不符跳过 close_session, 隧道与 OCI 侧控制台
+    # 连接还会被遗弃成孤儿 (只剩 15 分钟 TTL 的 sweeper 兜底)。
+    sess = V.get(sid)
+    if not sess or sess.username != user.username:
+        raise HTTPException(404, "会话不存在")
+    V.drop(sid)
+    await asyncio.to_thread(V.close_session, sess)
     return {"ok": True}
 
 
