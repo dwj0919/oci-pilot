@@ -65,6 +65,20 @@ class FakeCompute:
             assert "ssh_authorized_keys" in details.metadata
         return FakeResp(NS(id="ocid1.instance.new", display_name="n"))
 
+    def list_shapes(self, comp, **kw):
+        flex_opts = NS(ocpu_options=NS(min=1, max=4),
+                       memory_options=NS(min_in_gbs=1, max_in_gbs=24))
+        return FakeResp([
+            NS(shape="VM.Standard.E2.4", ocpus=4, memory_in_gbs=64,
+               shape_config_options=None),
+            NS(shape="VM.Standard.E5.Flex", ocpus=None, memory_in_gbs=None,
+               shape_config_options=flex_opts),
+            NS(shape="VM.Standard.E2.1.Micro", ocpus=1, memory_in_gbs=1,
+               shape_config_options=None),
+            NS(shape="VM.Standard.A1.Flex", ocpus=None, memory_in_gbs=None,
+               shape_config_options=flex_opts),
+        ])
+
     def get_instance(self, iid):
         return FakeResp(_inst())
 
@@ -319,6 +333,13 @@ def run():
             raise AssertionError("镜像开机无公钥应报错")
         except Exception as e:
             assert "SSH 公钥" in str(e), e
+        # Shape 列表: 免费档在前, 其次弹性, 其余按名; 固定规格带标称值
+        sh = compute.list_shapes(1)
+        assert [x["shape"] for x in sh] == [
+            "VM.Standard.A1.Flex", "VM.Standard.E2.1.Micro",
+            "VM.Standard.E5.Flex", "VM.Standard.E2.4"], sh
+        assert sh[0]["ocpu_options"] == {"min": 1, "max": 4}
+        assert sh[1]["ocpus"] == 1 and sh[1]["memory_gb"] == 1
         # 实例列表(含 IP 补全)
         insts = compute.list_instances(1)
         assert insts[0]["public_ip"] == "1.1.1.1"

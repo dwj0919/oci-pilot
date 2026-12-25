@@ -107,12 +107,20 @@ def list_shapes(account_id: int, compartment_id: str | None = None,
         for s in shapes:
             cfg = s.shape_config_options or {}
             out.append({"shape": s.shape,
+                        # 固定规格 Shape 的标称值(Flex 为 None/0, 以 options 为准)
+                        "ocpus": getattr(s, "ocpus", None),
+                        "memory_gb": getattr(s, "memory_in_gbs", None),
                         "ocpu_options": getattr(cfg, "ocpu_options", None) and {
                             "min": cfg.ocpu_options.min, "max": cfg.ocpu_options.max},
                         "memory_options": getattr(cfg, "memory_options", None) and {
                             "min": cfg.memory_options.min_in_gbs,
                             "max": cfg.memory_options.max_in_gbs}})
-        return out
+        # 免费档排最前, 其次弹性机型, 其余按名称
+        def rank(x):
+            if x["shape"] in ("VM.Standard.A1.Flex", "VM.Standard.E2.1.Micro"):
+                return (0, x["shape"])
+            return (1 if "Flex" in x["shape"] else 2, x["shape"])
+        return sorted(out, key=rank)
 
 
 def list_subnets(account_id: int, compartment_id: str | None = None) -> list[dict]:

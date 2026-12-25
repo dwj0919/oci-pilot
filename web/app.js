@@ -468,6 +468,18 @@ async function openLaunchModal(bootVolume) {
   const presets = await api('GET', '/compute/presets').catch(() => ({}));
   const ads = await api('GET', '/compute/ads?account_id=' + S.accountId).catch(() => []);
   const subnets = await api('GET', '/compute/subnets?account_id=' + S.accountId).catch(() => []);
+  let shapes = await api('GET', '/compute/shapes?account_id=' + S.accountId).catch(() => []);
+  if (!Array.isArray(shapes) || !shapes.length) {
+    // 拉不到真实列表时用内置常用机型兜底, 保证表单可用
+    shapes = ['VM.Standard.A1.Flex', 'VM.Standard.E2.1.Micro', 'VM.Standard.E4.Flex',
+              'VM.Standard.E5.Flex', 'VM.Standard.E6.Flex', 'VM.Standard3.Flex']
+      .map(s => ({ shape: s }));
+  }
+  const shapeLabel = s => {
+    if (s.ocpu_options) return s.shape + '（弹性）';
+    if (s.ocpus && s.memory_gb) return s.shape + '（' + s.ocpus + 'C/' + s.memory_gb + 'G 固定）';
+    return s.shape;
+  };
   const comp = resolveCompartment('');
 
   const html =
@@ -479,7 +491,10 @@ async function openLaunchModal(bootVolume) {
     '<button type="button" class="active" data-mode="image">全新镜像</button>' +
     '<button type="button" data-mode="boot">从现有启动盘开机</button></div>' +
     '<div class="frow">' +
-    field('形状 Shape *', '<input name="shape" placeholder="VM.Standard.A1.Flex">') +
+    field('形状 Shape *', '<select name="shape">' + shapes.map(s =>
+      '<option value="' + esc(s.shape) + '"' +
+      (s.shape === 'VM.Standard.A1.Flex' ? ' selected' : '') + '>' +
+      esc(shapeLabel(s)) + '</option>').join('') + '</select>') +
     field('Compartment OCID', '<input name="compartment_id" value="' + esc(comp) + '" placeholder="留空=租户根">') + '</div>' +
     '<div class="frow">' +
     field('OCPU', '<input name="ocpus" type="number" step="1" value="2">') +
@@ -540,6 +555,17 @@ async function openLaunchModal(bootVolume) {
   }, true, '提交抢机任务');
 
   const form = m.body.querySelector('form');
+  // Shape 下拉与 OCPU/内存联动: 固定规格自动填值并锁定, 弹性机型可调
+  const syncShape = () => {
+    const s = shapes.find(x => x.shape === form.querySelector('[name=shape]').value);
+    const oc = form.querySelector('[name=ocpus]');
+    const mem = form.querySelector('[name=memory_gb]');
+    const fixed = !!(s && !s.ocpu_options && s.ocpus && s.memory_gb);
+    if (fixed) { oc.value = s.ocpus; mem.value = s.memory_gb; }
+    oc.disabled = fixed; mem.disabled = fixed;
+  };
+  form.querySelector('[name=shape]').addEventListener('change', syncShape);
+  syncShape();
   // 模式切换
   form.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
     form.querySelectorAll('[data-mode]').forEach(x => x.classList.remove('active'));
@@ -551,9 +577,11 @@ async function openLaunchModal(bootVolume) {
   // 快速预设
   form.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
     const p = presets[b.dataset.preset]; if (!p) return;
-    form.querySelector('[name=shape]').value = p.shape || '';
+    const shapeSel = form.querySelector('[name=shape]');
+    if ([...shapeSel.options].some(o => o.value === p.shape)) shapeSel.value = p.shape;
     form.querySelector('[name=ocpus]').value = p.ocpus || '';
     form.querySelector('[name=memory_gb]').value = p.memory_gb || '';
+    syncShape();
     form.querySelector('[name=img_kw]').value = p.os_hint || '';
     toast('已填入：' + p.label, 'ok');
   }));
