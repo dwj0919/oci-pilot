@@ -65,20 +65,6 @@ class FakeCompute:
             assert "ssh_authorized_keys" in details.metadata
         return FakeResp(NS(id="ocid1.instance.new", display_name="n"))
 
-    def list_shapes(self, comp, **kw):
-        flex_opts = NS(ocpu_options=NS(min=1, max=4),
-                       memory_options=NS(min_in_gbs=1, max_in_gbs=24))
-        return FakeResp([
-            NS(shape="VM.Standard.E2.4", ocpus=4, memory_in_gbs=64,
-               shape_config_options=None),
-            NS(shape="VM.Standard.E5.Flex", ocpus=None, memory_in_gbs=None,
-               shape_config_options=flex_opts),
-            NS(shape="VM.Standard.E2.1.Micro", ocpus=1, memory_in_gbs=1,
-               shape_config_options=None),
-            NS(shape="VM.Standard.A1.Flex", ocpus=None, memory_in_gbs=None,
-               shape_config_options=flex_opts),
-        ])
-
     def get_instance(self, iid):
         return FakeResp(_inst())
 
@@ -128,7 +114,18 @@ class FakeCompute:
         return FakeResp([])
 
     def list_shapes(self, comp, **kw):
-        return FakeResp([])
+        flex_opts = NS(ocpu_options=NS(min=1, max=4),
+                       memory_options=NS(min_in_gbs=1, max_in_gbs=24))
+        return FakeResp([
+            NS(shape="VM.Standard.E2.4", ocpus=4, memory_in_gbs=64,
+               shape_config_options=None),
+            NS(shape="VM.Standard.E5.Flex", ocpus=None, memory_in_gbs=None,
+               shape_config_options=flex_opts),
+            NS(shape="VM.Standard.E2.1.Micro", ocpus=1, memory_in_gbs=1,
+               shape_config_options=None),
+            NS(shape="VM.Standard.A1.Flex", ocpus=None, memory_in_gbs=None,
+               shape_config_options=flex_opts),
+        ])
 
 
 class FakeNetwork:
