@@ -69,6 +69,16 @@ class LaunchTask(SQLModel, table=True):
     finished_at: Optional[datetime] = None
 
 
+class LaunchAttempt(SQLModel, table=True):
+    """抢机每次尝试的日志(分析用): 结果分类 + 时间 + 错误信息。"""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    task_id: int = Field(index=True)
+    # capacity 缺货 | quota 配额 | api_error API错误 | error 未知 | success 成功
+    outcome: str
+    message: str = ""
+    ts: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
 class InstanceWatch(SQLModel, table=True):
     """实例保活: 状态监控 + 掉线通知/自动拉起。"""
     id: Optional[int] = Field(default=None, primary_key=True)

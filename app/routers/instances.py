@@ -133,6 +133,13 @@ def cancel_task(task_id: int, user: User = Depends(get_current_user)):
     return {"ok": True}
 
 
+@router.get("/api/launch/analysis")
+def launch_analysis(task_id: int = 0,
+                    user: User = Depends(get_current_user)):
+    """抢机日志分析: 全局统计 + 单任务明细(task_id=0 只看全局)。"""
+    return L.analyze(task_id or None)
+
+
 # ---------- 开机表单辅助 ----------
 
 @router.get("/api/compute/presets")

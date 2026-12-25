@@ -350,7 +350,8 @@ PAGES.instances = async function () {
       '<td>#' + t.account_id + '</td><td><span class="badge ' + t.status + '">' + t.status + '</span></td>' +
       '<td class="mono">' + t.attempts + '</td><td class="small muted">' + esc((t.last_error || '').slice(0, 80)) + '</td>' +
       '<td class="small">' + fmtTime(t.created_at) + '</td>' +
-      '<td>' + (t.status === 'running' ? '<button class="btn sm danger" data-cancel-task="' + t.id + '">取消</button>' : '') + '</td></tr>').join('') +
+      '<td><button class="btn sm" data-analyze-task="' + t.id + '">📊 分析</button> ' +
+      (t.status === 'running' ? '<button class="btn sm danger" data-cancel-task="' + t.id + '">取消</button>' : '') + '</td></tr>').join('') +
     '</tbody></table></div>' + (tasks.length ? '' : '<div class="empty">暂无抢机任务</div>') + '</div>';
 
   renderInstRows(el);
@@ -362,7 +363,88 @@ PAGES.instances = async function () {
     await api('POST', '/launch/tasks/' + b.dataset.cancelTask + '/cancel');
     toast('已取消', 'ok'); route();
   }));
+  el.querySelectorAll('[data-analyze-task]').forEach(b => b.addEventListener('click',
+    () => openLaunchAnalysis(+b.dataset.analyzeTask)));
 };
+
+/* ---------- 抢机日志分析 ---------- */
+const OUTCOME_LABEL = { capacity: '缺货', quota: '配额不足', api_error: 'API 错误',
+                        error: '未知错误', success: '成功' };
+function fmtDur(sec) {
+  if (sec == null) return '-';
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600),
+        m = Math.floor(sec % 3600 / 60);
+  return (d ? d + '天' : '') + (h ? h + '时' : '') + m + '分';
+}
+function hourBars(byHourUtc, successByHourUtc) {
+  // UTC 小时桶旋转到浏览器本地时区再画
+  const shift = Math.round(-new Date().getTimezoneOffset() / 60);
+  const local = Array(24).fill(0), localOk = Array(24).fill(0);
+  for (let h = 0; h < 24; h++) {
+    local[(h + shift + 24) % 24] = byHourUtc[h] || 0;
+    localOk[(h + shift + 24) % 24] = (successByHourUtc || [])[h] || 0;
+  }
+  const max = Math.max(1, ...local);
+  return '<div style="display:flex;align-items:flex-end;gap:2px;height:64px;margin:6px 0 2px">' +
+    local.map((n, h) => '<div title="' + h + '时: ' + n + ' 次' +
+      (localOk[h] ? '（成功 ' + localOk[h] + '）' : '') +
+      '" style="flex:1;height:' + Math.max(2, n / max * 100) + '%;border-radius:2px 2px 0 0;background:' +
+      (localOk[h] ? '#22c55e' : '#3b82f6') + '"></div>').join('') + '</div>' +
+    '<div class="muted small" style="display:flex;justify-content:space-between">' +
+    '<span>0时</span><span>6时</span><span>12时</span><span>18时</span><span>23时（本地时间，绿=该时段有成功）</span></div>';
+}
+function outcomeBars(outcomes) {
+  const total = Math.max(1, Object.values(outcomes).reduce((a, b) => a + b, 0));
+  const colors = { capacity: '#f59e0b', quota: '#ef4444', api_error: '#8b5cf6',
+                   error: '#6b7280', success: '#22c55e' };
+  return Object.entries(outcomes).sort((a, b) => b[1] - a[1]).map(([k, n]) =>
+    '<div style="display:flex;align-items:center;gap:8px;margin:3px 0">' +
+    '<span style="width:64px" class="small">' + (OUTCOME_LABEL[k] || k) + '</span>' +
+    '<div style="flex:1;height:12px;background:var(--border,#e5e7eb);border-radius:3px;overflow:hidden">' +
+    '<div style="height:100%;width:' + (n / total * 100).toFixed(1) + '%;background:' +
+    (colors[k] || '#3b82f6') + '"></div></div>' +
+    '<span class="mono small">' + n + '（' + (n / total * 100).toFixed(1) + '%）</span></div>').join('');
+}
+async function openLaunchAnalysis(taskId) {
+  const r = await withLoading(() => api('GET', '/launch/analysis?task_id=' + taskId));
+  const g = r.global, t = r.task;
+  let html = '';
+  if (t) {
+    html += '<h4 style="margin:4px 0">任务 #' + t.id + ' ' + esc(t.name) +
+      ' <span class="badge ' + t.status + '">' + t.status + '</span></h4>' +
+      '<div class="small muted">总尝试 ' + t.attempts + ' 次（已记录日志 ' + t.recorded +
+      ' 条）· 运行时长 ' + fmtDur(t.duration_sec) +
+      (t.avg_interval_sec ? ' · 平均间隔 ' + t.avg_interval_sec + ' 秒' : '') +
+      '<br>创建 ' + fmtTime(t.created_at) +
+      (t.finished_at ? ' · 结束 ' + fmtTime(t.finished_at) : '') + '</div>' +
+      '<h5 style="margin:12px 0 4px">结果分布</h5>' +
+      (t.recorded ? outcomeBars(t.outcomes)
+                  : '<div class="muted small">暂无尝试日志（本功能上线前的任务没有逐条记录）</div>') +
+      '<h5 style="margin:12px 0 4px">尝试时段分布</h5>' +
+      hourBars(t.attempts_by_hour_utc, t.success_by_hour_utc);
+    if (t.top_errors.length) {
+      html += '<h5 style="margin:12px 0 4px">高频错误</h5>' + t.top_errors.map(e =>
+        '<div class="small" style="margin:2px 0"><span class="mono">×' + e.count +
+        '</span> ' + esc(e.message) + '</div>').join('');
+    }
+    if (t.recent.length) {
+      html += '<h5 style="margin:12px 0 4px">最近日志（最新在上）</h5>' +
+        '<div style="max-height:220px;overflow:auto" class="small">' +
+        t.recent.map(a => '<div style="margin:2px 0"><span class="mono muted">' +
+          fmtTime(a.ts) + '</span> <b>' + (OUTCOME_LABEL[a.outcome] || a.outcome) +
+          '</b> ' + esc(a.message) + '</div>').join('') + '</div>';
+    }
+  }
+  html += '<h4 style="margin:16px 0 4px">全部抢机任务</h4>' +
+    '<div class="small muted">共 ' + g.tasks + ' 个任务：成功 ' + g.done + ' · 失败 ' +
+    g.failed + ' · 取消 ' + g.cancelled + ' · 进行中 ' + g.running +
+    (g.success_rate != null ? ' · 成功率 ' + (g.success_rate * 100).toFixed(0) + '%' : '') +
+    (g.avg_attempts_to_success != null
+      ? ' · 成功平均尝试 ' + g.avg_attempts_to_success + ' 次' : '') + '</div>' +
+    '<h5 style="margin:12px 0 4px">成功时段分布（全部任务）</h5>' +
+    hourBars(g.attempts_by_hour_utc, g.success_by_hour_utc);
+  openModal('抢机日志分析', html, true);
+}
 function renderInstRows(el) {
   const tb = el.querySelector('#inst-tbody');
   tb.innerHTML = S.instances.map(i => {

@@ -10,9 +10,9 @@ import random
 from datetime import datetime, timezone
 from typing import Callable
 
-from sqlmodel import select
+from sqlmodel import delete, select
 
-from ..db import LaunchTask, get_session
+from ..db import LaunchAttempt, LaunchTask, get_session
 from . import compute as _compute
 from .base import CapacityError, QuotaError, OCIError
 
@@ -57,6 +57,28 @@ def list_tasks() -> list[dict]:
                  "created_at": str(t.created_at)} for t in tasks]
 
 
+def _record_attempt(task_id: int, attempts_no: int, outcome: str,
+                    message: str = ""):
+    """落库一次尝试日志; 每任务只保留最近 20000 条, 防无限增长。"""
+    try:
+        with get_session() as s:
+            s.add(LaunchAttempt(task_id=task_id, outcome=outcome,
+                                message=(message or "")[:500]))
+            s.commit()
+            if attempts_no % 1000 == 0:
+                keep = s.exec(select(LaunchAttempt.id)
+                              .where(LaunchAttempt.task_id == task_id)
+                              .order_by(LaunchAttempt.id.desc())
+                              .limit(20000)).all()
+                if len(keep) >= 20000:
+                    s.exec(delete(LaunchAttempt).where(
+                        LaunchAttempt.task_id == task_id,
+                        LaunchAttempt.id < keep[-1]))
+                    s.commit()
+    except Exception:  # noqa: BLE001 日志落库失败绝不能拖垮抢机本身
+        log.exception("抢机尝试日志落库失败 task=%d", task_id)
+
+
 def cancel_task(task_id: int):
     with get_session() as s:
         t = s.get(LaunchTask, task_id)
@@ -97,6 +119,8 @@ async def _run_task(task_id: int):
             result = await asyncio.to_thread(
                 _compute.launch_instance, account_id, params)
             inst_id = result["instance_id"]
+            _record_attempt(task_id, attempts, "success",
+                            f"实例 {inst_id}")
             with get_session() as s:
                 t = s.get(LaunchTask, task_id)
                 t.status = "done"
@@ -116,7 +140,9 @@ async def _run_task(task_id: int):
             return
         except CapacityError as e:
             err = f"缺货({attempts}次): {e}"
+            _record_attempt(task_id, attempts, "capacity", str(e))
         except QuotaError as e:
+            _record_attempt(task_id, attempts, "quota", str(e))
             with get_session() as s:
                 t = s.get(LaunchTask, task_id)
                 t.status = "failed"
@@ -129,10 +155,12 @@ async def _run_task(task_id: int):
             return
         except OCIError as e:
             err = f"API 错误({attempts}次): {e}"
+            _record_attempt(task_id, attempts, "api_error", str(e))
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
             err = f"未知错误({attempts}次): {e}"
+            _record_attempt(task_id, attempts, "error", str(e))
 
         with get_session() as s:
             t = s.get(LaunchTask, task_id)
@@ -158,3 +186,89 @@ async def resume_all():
 
 def submit(task_id: int):
     _tasks[task_id] = asyncio.create_task(_run_task(task_id))
+
+
+# ---------- 日志分析 ----------
+
+def _agg_attempts(rows: list[LaunchAttempt]) -> dict:
+    """一组尝试记录的分布统计(小时按 UTC, 前端转本地时区)。"""
+    outcomes: dict[str, int] = {}
+    by_hour = [0] * 24
+    success_by_hour = [0] * 24
+    for a in rows:
+        outcomes[a.outcome] = outcomes.get(a.outcome, 0) + 1
+        h = a.ts.hour if a.ts else 0
+        by_hour[h] += 1
+        if a.outcome == "success":
+            success_by_hour[h] += 1
+    return {"outcomes": outcomes, "attempts_by_hour_utc": by_hour,
+            "success_by_hour_utc": success_by_hour}
+
+
+def analyze(task_id: int | None = None) -> dict:
+    """抢机日志分析: 全局统计 + (可选)单任务明细。"""
+    with get_session() as s:
+        tasks = s.exec(select(LaunchTask)).all()
+        all_attempts = s.exec(select(LaunchAttempt)).all()
+
+        done = [t for t in tasks if t.status == "done"]
+        finished = [t for t in tasks
+                    if t.status in ("done", "failed", "cancelled")]
+        g = _agg_attempts(all_attempts)
+        global_stats = {
+            "tasks": len(tasks),
+            "running": sum(1 for t in tasks if t.status == "running"),
+            "done": len(done),
+            "failed": sum(1 for t in tasks if t.status == "failed"),
+            "cancelled": sum(1 for t in tasks if t.status == "cancelled"),
+            "success_rate": (round(len(done) / len(finished), 3)
+                             if finished else None),
+            "avg_attempts_to_success": (
+                round(sum(t.attempts for t in done) / len(done), 1)
+                if done else None),
+            "total_attempts_recorded": len(all_attempts),
+            **g,
+        }
+
+        task_stats = None
+        if task_id is not None:
+            t = s.get(LaunchTask, task_id)
+            if t:
+                rows = [a for a in all_attempts if a.task_id == task_id]
+                rows.sort(key=lambda a: a.id or 0)
+                err_counts: dict[str, int] = {}
+                for a in rows:
+                    if a.outcome != "success" and a.message:
+                        key = a.message[:160]
+                        err_counts[key] = err_counts.get(key, 0) + 1
+                top_errors = [{"message": m, "count": n} for m, n in
+                              sorted(err_counts.items(),
+                                     key=lambda kv: -kv[1])[:5]]
+                def _aware(dt):
+                    if dt and dt.tzinfo is None:
+                        return dt.replace(tzinfo=timezone.utc)
+                    return dt
+                end = _aware(t.finished_at) or datetime.now(timezone.utc)
+                created = _aware(t.created_at)
+                duration = (int((end - created).total_seconds())
+                            if created else None)
+                avg_interval = None
+                if len(rows) >= 2 and rows[0].ts and rows[-1].ts:
+                    span = (rows[-1].ts - rows[0].ts).total_seconds()
+                    avg_interval = round(span / (len(rows) - 1), 1)
+                task_stats = {
+                    "id": t.id, "name": t.name, "status": t.status,
+                    "attempts": t.attempts, "recorded": len(rows),
+                    "created_at": str(t.created_at),
+                    "finished_at": str(t.finished_at) if t.finished_at else None,
+                    "duration_sec": duration,
+                    "avg_interval_sec": avg_interval,
+                    "first_attempt_at": str(rows[0].ts) if rows else None,
+                    "last_attempt_at": str(rows[-1].ts) if rows else None,
+                    "top_errors": top_errors,
+                    "recent": [{"ts": str(a.ts), "outcome": a.outcome,
+                                "message": a.message}
+                               for a in reversed(rows[-50:])],
+                    **_agg_attempts(rows),
+                }
+        return {"global": global_stats, "task": task_stats}

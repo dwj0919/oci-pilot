@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.db import init_db, get_session, LaunchTask  # noqa: E402
+from app.db import init_db, get_session, LaunchAttempt, LaunchTask  # noqa: E402
 from app.oci import launch  # noqa: E402
 from app.oci.base import CapacityError, QuotaError  # noqa: E402
 
@@ -21,6 +21,8 @@ def _reset():
     with get_session() as s:
         for t in s.query(LaunchTask).all():
             s.delete(t)
+        for a in s.query(LaunchAttempt).all():
+            s.delete(a)
         s.commit()
 
 
@@ -49,6 +51,19 @@ def test_retry_until_success():
         t = s.get(LaunchTask, tid)
         assert t.status == "done", t.status
         assert t.attempts == 3, t.attempts
+        rows = s.query(LaunchAttempt).filter_by(task_id=tid).all()
+        assert [r.outcome for r in rows] == ["capacity", "capacity", "success"], \
+            [r.outcome for r in rows]
+    # 日志分析聚合
+    r = launch.analyze(tid)
+    assert r["task"]["recorded"] == 3
+    assert r["task"]["outcomes"] == {"capacity": 2, "success": 1}
+    assert sum(r["task"]["attempts_by_hour_utc"]) == 3
+    assert sum(r["task"]["success_by_hour_utc"]) == 1
+    assert r["task"]["top_errors"][0]["count"] == 2
+    assert r["task"]["recent"][0]["outcome"] == "success"
+    assert r["global"]["done"] == 1 and r["global"]["success_rate"] == 1.0
+    assert r["global"]["avg_attempts_to_success"] == 3.0
     assert any("抢机成功" in m and "1.2.3.4" in m for m in notifies), notifies
     print("test_retry_until_success PASS")
 
@@ -68,6 +83,9 @@ def test_quota_fails_fast():
         t = s.get(LaunchTask, tid)
         assert t.status == "failed", t.status
         assert t.attempts == 1, t.attempts
+        rows = s.query(LaunchAttempt).filter_by(task_id=tid).all()
+        assert [r.outcome for r in rows] == ["quota"]
+    assert launch.analyze(tid)["task"]["outcomes"] == {"quota": 1}
     assert any("配额不足" in m for m in notifies), notifies
     print("test_quota_fails_fast PASS")
 
