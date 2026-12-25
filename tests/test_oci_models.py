@@ -49,7 +49,10 @@ def _inst():
 
 
 class FakeCompute:
+    last_details = None
+
     def launch_instance(self, details):
+        FakeCompute.last_details = details
         assert details.shape == "VM.Standard.A1.Flex"
         src = details.source_details
         if getattr(src, "boot_volume_id", None):
@@ -297,6 +300,25 @@ def run():
             "boot_volume_id": "ocid1.bootvolume.bv1",
             "display_name": "t2"})
         assert r["instance_id"]
+        # 开机(启动盘, 不填公钥): 沿用盘内原有密钥, 元数据不下发 ssh_authorized_keys
+        r = compute.launch_instance(1, {
+            "compartment_id": "ocid1.comp.c1", "ad": "AD-1",
+            "shape": "VM.Standard.A1.Flex",
+            "subnet_id": "ocid1.subnet.s1",
+            "boot_volume_id": "ocid1.bootvolume.bv1",
+            "display_name": "t3"})
+        assert r["instance_id"]
+        assert "ssh_authorized_keys" not in FakeCompute.last_details.metadata
+        # 开机(镜像, 不填公钥): 必须报错
+        try:
+            compute.launch_instance(1, {
+                "compartment_id": "ocid1.comp.c1", "ad": "AD-1",
+                "shape": "VM.Standard.A1.Flex", "ocpus": 2, "memory_gb": 12,
+                "image_id": "ocid1.image.img1", "subnet_id": "ocid1.subnet.s1",
+                "display_name": "t4"})
+            raise AssertionError("镜像开机无公钥应报错")
+        except Exception as e:
+            assert "SSH 公钥" in str(e), e
         # 实例列表(含 IP 补全)
         insts = compute.list_instances(1)
         assert insts[0]["public_ip"] == "1.1.1.1"

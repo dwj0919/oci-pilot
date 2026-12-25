@@ -155,10 +155,14 @@ def launch_instance(account_id: int, params: dict) -> dict:
             user_data(明文脚本), hostname_label, boot_volume_id(从启动盘开机)
     成功返回 {"instance_id": ...}; 缺货抛 CapacityError; 配额抛 QuotaError。
     """
-    if not params.get("ssh_key"):
-        raise OCIError("SSH 公钥和 root 密码至少要给一个(当前实现要求 SSH 公钥)")
-
-    metadata = {"ssh_authorized_keys": params["ssh_key"].strip()}
+    from_boot = bool(params.get("boot_volume_id"))
+    if not from_boot and not params.get("ssh_key"):
+        raise OCIError("全新镜像开机必须提供 SSH 公钥")
+    # 从现有启动盘开机且未填公钥: 不下发 ssh_authorized_keys 元数据,
+    # 沿用盘里原有的 authorized_keys, 避免 cloud-init 覆盖旧密钥
+    metadata = {}
+    if params.get("ssh_key"):
+        metadata["ssh_authorized_keys"] = params["ssh_key"].strip()
     if params.get("user_data"):
         metadata["user_data"] = base64.b64encode(
             params["user_data"].encode()).decode()

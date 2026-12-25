@@ -498,7 +498,7 @@ async function openLaunchModal(bootVolume) {
     '<div class="frow">' +
     field('实例显示名', '<input name="display_name" placeholder="默认自动生成">') +
     field('主机名前缀', '<input name="hostname_label" placeholder="可选">') + '</div>' +
-    field('SSH 公钥 *', '<textarea name="ssh_key" rows="3" placeholder="ssh-rsa/ssh-ed25519 开头"></textarea>') +
+    field('SSH 公钥（全新镜像必填；从启动盘开机可留空，沿用盘内原有密钥）', '<textarea name="ssh_key" rows="3" placeholder="ssh-rsa/ssh-ed25519 开头；从启动盘开机留空即可，填了则额外注入新密钥"></textarea>') +
     field('启动脚本（cloud-init user_data，可选）', '<textarea name="user_data" rows="3" placeholder="#!/bin/bash ..."></textarea>') +
     '<div class="frow">' +
     field('抢机延迟区间（秒）', '<div class="frow"><input name="delay_min" type="number" value="5"><input name="delay_max" type="number" value="15"></div>') +
@@ -529,7 +529,7 @@ async function openLaunchModal(bootVolume) {
       params.boot_volume_id = inputVal(form, 'boot_volume_id');
       if (!params.boot_volume_id) { toast('请选择启动盘', 'warn'); return false; }
     }
-    if (!params.ssh_key) { toast('SSH 公钥不能为空', 'warn'); return false; }
+    if (mode === 'image' && !params.ssh_key) { toast('全新镜像开机必须填写 SSH 公钥', 'warn'); return false; }
     const r = await withLoading(() => api('POST', '/launch', {
       account_id: +S.accountId, name: inputVal(form, 'task_name') || params.shape,
       params, delay_min: parseInt(inputVal(form, 'delay_min')) || 5,
