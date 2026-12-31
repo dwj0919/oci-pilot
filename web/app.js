@@ -278,7 +278,7 @@ PAGES.settings = async function () {
     'Telegram Bot 不存储任何密钥。删除账号会一并删除其抢机任务与监控配置。</p></div>';
 
   el.querySelector('#btn-add-acc').addEventListener('click', () => {
-    formModal('添加 OCI 账号', accFormHtml(), async form => {
+    const m = formModal('添加 OCI 账号', accFormHtml(), async form => {
       const data = {
         name: inputVal(form, 'name'), tenancy_ocid: inputVal(form, 'tenancy_ocid'),
         user_ocid: inputVal(form, 'user_ocid'), fingerprint: inputVal(form, 'fingerprint'),
@@ -294,6 +294,18 @@ PAGES.settings = async function () {
       toast('账号已添加', 'ok');
       await loadAccounts(); route(); return true;
     }, true);
+    // 粘贴 OCI config 自动填充: 解析出几项填几项, 名称仅在为空时填
+    const paste = m.body.querySelector('[name=oci_config_paste]');
+    paste.addEventListener('input', () => {
+      const p = parseOciConfig(paste.value);
+      let n = 0;
+      for (const k of ['tenancy_ocid', 'user_ocid', 'fingerprint', 'region']) {
+        if (p[k]) { m.body.querySelector('[name=' + k + ']').value = p[k]; n++; }
+      }
+      const nameEl = m.body.querySelector('[name=name]');
+      if (p.name && !nameEl.value.trim()) nameEl.value = p.name;
+      if (n) toast('已自动填充 ' + n + ' 项，核对后粘贴私钥即可', 'ok');
+    });
   });
   el.querySelectorAll('[data-test]').forEach(b => b.addEventListener('click', async () => {
     const id = b.dataset.test;
@@ -313,7 +325,9 @@ PAGES.settings = async function () {
 
 };
 function accFormHtml() {
-  return field('名称 *', '<input name="name" placeholder="如：hk-free">') +
+  return field('粘贴 OCI 配置自动填充（可选）',
+      '<textarea name="oci_config_paste" rows="4" placeholder="把甲骨文控制台给的 config 整段粘贴到这里，下面各项自动填好：&#10;[DEFAULT]&#10;user=ocid1.user.oc1..aaaa...&#10;fingerprint=aa:bb:cc:...&#10;tenancy=ocid1.tenancy.oc1..aaaa...&#10;region=ap-tokyo-1"></textarea>') +
+    field('名称 *', '<input name="name" placeholder="如：hk-free">') +
     field('Tenancy OCID *', '<input name="tenancy_ocid" placeholder="ocid1.tenancy.oc1...">') +
     field('User OCID *', '<input name="user_ocid" placeholder="ocid1.user.oc1...">') +
     field('API 指纹 *', '<input name="fingerprint" placeholder="aa:bb:cc:...">') +
@@ -321,7 +335,32 @@ function accFormHtml() {
     field('Region *', '<input name="region" placeholder="如 ap-tokyo-1">') +
     field('出站代理（可选）', '<input name="proxy" placeholder="http://127.0.0.1:7890">') + '</div>' +
     field('API 私钥 PEM *', '<textarea name="private_key_pem" rows="6" placeholder="-----BEGIN RSA PRIVATE KEY----- ..."></textarea>') +
-    '<div class="hint">从 OCI 控制台 → 用户 → API 密钥 处获取以上信息</div>';
+    '<div class="hint">从 OCI 控制台 → 用户 → API 密钥 处获取以上信息；创建密钥时给出的 config 文本可整段粘贴到最上方自动填充，私钥仍需单独粘贴</div>';
+}
+/* 解析 OCI config 文本 (~/.oci/config 格式), 返回 {name?, tenancy_ocid?, user_ocid?, fingerprint?, region?}。
+   先按 key=value 行解析, 缺的再从全文正则兜底抓。 */
+function parseOciConfig(text) {
+  const out = {};
+  const kv = {};
+  let section = '';
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const s = line.trim();
+    const sec = s.match(/^\[([^\]]+)\]$/);
+    if (sec) { section = sec[1].trim(); continue; }
+    const m = s.match(/^([A-Za-z_]+)\s*=\s*(.+)$/);
+    if (m) kv[m[1].toLowerCase()] = m[2].trim();
+  }
+  out.tenancy_ocid = kv.tenancy || kv.tenancy_ocid || '';
+  out.user_ocid = kv.user || kv.user_ocid || '';
+  out.fingerprint = kv.fingerprint || '';
+  out.region = kv.region || '';
+  if (!out.tenancy_ocid) out.tenancy_ocid = (text.match(/ocid1\.tenancy\.[A-Za-z0-9._-]+/) || [''])[0];
+  if (!out.user_ocid) out.user_ocid = (text.match(/ocid1\.user\.[A-Za-z0-9._-]+/) || [''])[0];
+  if (!out.fingerprint) out.fingerprint = (text.match(/\b(?:[0-9a-fA-F]{2}:){15}[0-9a-fA-F]{2}\b/) || [''])[0];
+  if (!out.region) out.region = (text.match(/\b[a-z]{2}-[a-z]+(?:-[a-z]+)?-\d\b/) || [''])[0];
+  if (section && section.toUpperCase() !== 'DEFAULT') out.name = section;
+  else if (out.region) out.name = out.region;
+  return out;
 }
 
 /* ================= 实例管理 ================= */
