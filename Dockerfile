@@ -1,5 +1,10 @@
 FROM python:3.12-slim
 
+# VNC 图形控制台的 SSH 隧道靠系统 OpenSSH 客户端 (app/vnc.py), slim 镜像默认不带
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
