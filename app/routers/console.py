@@ -125,21 +125,37 @@ async def vnc_ws(ws: WebSocket, session: str = "", token: str = ""):
     log.info("VNC 图形控制台已连接: 实例 %s (会话 %s)",
              sess.instance_id[-12:], sess.id)
 
+    import time as _time
+    _t0 = _time.monotonic()
+    _bytes = {"in": 0, "out": 0}   # in: 浏览器->实例, out: 实例->浏览器
+    _ended = {"side": "?", "detail": ""}
+
     async def ws_to_chan():
-        while True:
-            msg = await ws.receive()
-            if msg["type"] == "websocket.disconnect":
-                return
-            data = msg.get("bytes") or (msg.get("text") or "").encode()
-            if data:
-                await asyncio.to_thread(tunnel.sendall, data)
+        try:
+            while True:
+                msg = await ws.receive()
+                if msg["type"] == "websocket.disconnect":
+                    _ended.update(side="浏览器",
+                                  detail=f"disconnect code={msg.get('code')}")
+                    return
+                data = msg.get("bytes") or (msg.get("text") or "").encode()
+                if data:
+                    _bytes["in"] += len(data)
+                    await asyncio.to_thread(tunnel.sendall, data)
+        except Exception as e:
+            _ended.update(side="浏览器", detail=f"{type(e).__name__}: {e}")
 
     async def chan_to_ws():
-        while True:
-            data = await asyncio.to_thread(tunnel.recv, 65536)
-            if not data:
-                return
-            await ws.send_bytes(data)
+        try:
+            while True:
+                data = await asyncio.to_thread(tunnel.recv, 65536)
+                if not data:
+                    _ended.update(side="实例隧道", detail="recv EOF")
+                    return
+                _bytes["out"] += len(data)
+                await ws.send_bytes(data)
+        except Exception as e:
+            _ended.update(side="实例隧道", detail=f"{type(e).__name__}: {e}")
 
     t1 = asyncio.ensure_future(ws_to_chan())
     t2 = asyncio.ensure_future(chan_to_ws())
@@ -148,6 +164,15 @@ async def vnc_ws(ws: WebSocket, session: str = "", token: str = ""):
     finally:
         for t in (t1, t2):
             t.cancel()
+        _rc = None
+        try:
+            _rc = tunnel._proc.poll()
+        except Exception:
+            pass
+        log.info("VNC 会话结束 (会话 %s): 持续 %.1fs, 先断开=%s (%s), "
+                 "浏览器->实例 %dB, 实例->浏览器 %dB, ssh rc=%s",
+                 sess.id, _time.monotonic() - _t0, _ended["side"],
+                 _ended["detail"], _bytes["in"], _bytes["out"], _rc)
         V.drop(sess.id)
         await asyncio.to_thread(V.close_session, sess)
         try:
