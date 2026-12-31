@@ -144,4 +144,27 @@ assert V.get(sid) is None, "WS 断开后会话应被回收"
 assert _deleted == ["ocid1.instanceconsoleconnection.test"], _deleted
 print("ws bridge + cleanup: PASS")
 
+# ---- DELETE /vnc-sessions 只能由会话主人调用 ----
+H2 = {"Authorization": "Bearer " + TOKEN2}
+r = client.post("/api/console/vnc-sessions",
+                json={"account_id": 1, "instance_id": "ocid1.instance.x"},
+                headers=H)
+assert r.status_code == 200, r.text
+sid2 = r.json()["session_id"]
+n_deleted = len(_deleted)
+# 他人删除: 应 404, 会话还在, OCI 连接不被清理
+r = client.delete(f"/api/console/vnc-sessions/{sid2}", headers=H2)
+assert r.status_code == 404, r.text
+assert V.get(sid2) is not None, "他人删除不应销毁会话"
+assert len(_deleted) == n_deleted, "他人删除不应清理 OCI 连接"
+# 主人删除: 应 200, 会话消失, OCI 连接被删除
+r = client.delete(f"/api/console/vnc-sessions/{sid2}", headers=H)
+assert r.status_code == 200, r.text
+assert V.get(sid2) is None, "主人删除后会话应消失"
+assert len(_deleted) == n_deleted + 1, "主人删除应清理 OCI 连接"
+# 不存在的会话: 同样 404, 不泄露是否存在
+r = client.delete("/api/console/vnc-sessions/no-such-session", headers=H)
+assert r.status_code == 404, r.text
+print("vnc delete ownership: PASS")
+
 print("test_vnc: ALL PASS")
