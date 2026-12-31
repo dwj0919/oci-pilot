@@ -1,4 +1,4 @@
-"""日志脱敏: 自动打码日志里的私钥 / Bot Token, 防止密钥进日志文件。
+"""日志脱敏: 自动打码日志里的私钥 / Bot Token / JWT, 防止密钥进日志文件。
 
 用法: 在 app/main.py import 时和 lifespan 启动时各调一次
 install_log_redaction() 即可, 幂等。
@@ -13,9 +13,16 @@ _PEM_RE = re.compile(
 # 注意: 日志里常以 https://api.telegram.org/bot<token>/ 形式出现,
 # token 前的 "bot" 与数字连在一起, 所以数字前不能要求 \b。
 _TG_TOKEN_RE = re.compile(r"\d{5,15}:[A-Za-z0-9_-]{30,}")
+# JWT 三段式 (header.payload.signature, base64url; header 恒为 eyJ 开头)。
+# WebSocket 鉴权把 JWT 放进 URL 查询串 (?token=...), uvicorn 访问日志会把
+# 完整请求行(含查询串)原样记下来, 有效期 72 小时的 token 就此落盘。
+_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+")
+# 兜底: URL 查询串里的 token 参数值 (不论 token 形态都打码)。
+_TOKEN_PARAM_RE = re.compile(r"([?&]token=)[^&\s\"']+")
 
 MASK_PEM = "[REDACTED PRIVATE KEY]"
 MASK_TOKEN = "[REDACTED TG TOKEN]"
+MASK_JWT = "[REDACTED JWT]"
 
 
 def redact(text: str) -> str:
@@ -23,6 +30,8 @@ def redact(text: str) -> str:
         text = str(text)
     text = _PEM_RE.sub(MASK_PEM, text)
     text = _TG_TOKEN_RE.sub(MASK_TOKEN, text)
+    text = _JWT_RE.sub(MASK_JWT, text)
+    text = _TOKEN_PARAM_RE.sub(r"\1[REDACTED]", text)
     return text
 
 
