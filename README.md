@@ -60,7 +60,7 @@ cp .env.example .env   # 填写 TELEGRAM_BOT_TOKEN / TELEGRAM_ALLOWED_IDS (必�
 docker compose up -d --build
 ```
 
-浏览器打开 `http://你的IP:9528`。数据持久化在 `./data`，升级重建容器不丢。
+浏览器打开面板：compose 默认把端口**只绑在服务器本机 `127.0.0.1:9528`**，不对公网暴露（Docker 发布端口会绕过 ufw 等主机防火墙，直接写 `9528:9528` 等于面板裸奔在公网）。推荐经 Cloudflare Tunnel / 反向代理（Nginx、Caddy）访问，或 SSH 端口转发后打开 `http://127.0.0.1:9528`。确实需要公网直连 `http://服务器IP:9528` 的，把 compose 里的 `"127.0.0.1:9528:9528"` 改成 `"9528:9528"`，并在云厂商安全组里限制来源 IP。数据持久化在 `./data`，升级重建容器不丢。
 
 > 常见报错排查：
 > - `failed to read dockerfile: open Dockerfile: no such file or directory` —— 当前目录不完整（缺 Dockerfile 等文件）。重新克隆整个仓库再启动；已有 `.env` 和 `data/` 的话拷到新目录里即可，不要只补单个文件。
@@ -70,7 +70,7 @@ docker compose up -d --build
 
 ```bash
 docker build -t oci-pilot .
-docker run -d -p 9528:9528 -v oci-pilot-data:/data \
+docker run -d -p 127.0.0.1:9528:9528 -v oci-pilot-data:/data \
   -e OCI_PILOT_DATA=/data \
   -e TELEGRAM_BOT_TOKEN="..." \
   --name oci-pilot oci-pilot
