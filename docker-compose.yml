@@ -3,17 +3,22 @@
 # 用法:
 #   1. cp .env.example .env, 填写 TELEGRAM_BOT_TOKEN 和 TELEGRAM_ALLOWED_IDS
 #      (必填! 面板登录唯一方式是 Telegram 验证码, 不填谁也登录不了)
-#   2. docker compose up -d --build
+#   2. docker compose pull && docker compose up -d
+#      (默认拉取 GHCR 预构建镜像 ghcr.io/dwj0919/oci-pilot, 不用本地构建;
+#       小规格 VPS 本地 pip install 可能要十几分钟。想自己构建的把下方
+#       build: 一行取消注释, 改用 docker compose up -d --build)
 #   3. 访问面板: 默认只绑本机 127.0.0.1 (见下方 ports 说明), 推荐经
 #      Cloudflare Tunnel / 反向代理 (Nginx、Caddy) / SSH 端口转发访问;
 #      在服务器本机可直接打开 http://127.0.0.1:9528
 #
 # 数据持久化在 ./data 目录 (SQLite + 加密密钥), 重建/升级容器不丢数据。
-# 升级: docker compose pull && docker compose up -d --build (本地构建则直接 up -d --build)
+# 升级: docker compose pull && docker compose up -d
 services:
   oci-pilot:
-    build: .
-    image: oci-pilot:latest
+    # 默认使用 GHCR 预构建镜像 (amd64/arm64 双架构, 每次推送 main 自动构建)。
+    # 想本地构建的取消下一行注释, 并把 image 改回 oci-pilot:latest。
+    # build: .
+    image: ghcr.io/dwj0919/oci-pilot:latest
     container_name: oci-pilot
     restart: unless-stopped
     ports:

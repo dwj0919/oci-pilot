@@ -51,14 +51,16 @@ cp .env.example .env   # 然后编辑 .env 填写 TELEGRAM_BOT_TOKEN / TELEGRAM_
 
 浏览器打开 `http://你的IP:9528`，按页面上的首次部署指引（Telegram `/bind` + `/logincode`）登录即可。
 
-Docker（推荐 compose，一行启动）。需要先把**整个仓库**克隆下来——构建要用仓库根目录的 `Dockerfile`、`app/`、`web/` 等文件，只单独下载 `docker-compose.yml` 是跑不起来的：
+Docker（推荐 compose，一行启动）。默认拉取 GHCR 预构建镜像（`ghcr.io/dwj0919/oci-pilot`，amd64/arm64 双架构），不用在服务器上本地构建——小规格 VPS 本地 `pip install` 可能要十几分钟。先把仓库克隆下来拿 compose 文件和 `.env.example`：
 
 ```bash
 git clone https://github.com/dwj0919/oci-pilot.git
 cd oci-pilot
 cp .env.example .env   # 填写 TELEGRAM_BOT_TOKEN / TELEGRAM_ALLOWED_IDS (必填, 否则无法登录)
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
+
+想自己构建镜像的，把 `docker-compose.yml` 里 `build: .` 取消注释、`image` 改回 `oci-pilot:latest`，再 `docker compose up -d --build`（构建需要仓库根目录的 `Dockerfile`、`app/`、`web/` 等文件，只单独下载 `docker-compose.yml` 是构建不了的）。
 
 浏览器打开面板：compose 默认把端口**只绑在服务器本机 `127.0.0.1:9528`**，不对公网暴露（Docker 发布端口会绕过 ufw 等主机防火墙，直接写 `9528:9528` 等于面板裸奔在公网）。推荐经 Cloudflare Tunnel / 反向代理（Nginx、Caddy）访问，或 SSH 端口转发后打开 `http://127.0.0.1:9528`。确实需要公网直连 `http://服务器IP:9528` 的，把 compose 里的 `"127.0.0.1:9528:9528"` 改成 `"9528:9528"`，并在云厂商安全组里限制来源 IP。数据持久化在 `./data`，升级重建容器不丢。
 
