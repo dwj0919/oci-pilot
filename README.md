@@ -51,14 +51,20 @@ cp .env.example .env   # 然后编辑 .env 填写 TELEGRAM_BOT_TOKEN / TELEGRAM_
 
 浏览器打开 `http://你的IP:9528`，按页面上的首次部署指引（Telegram `/bind` + `/logincode`）登录即可。
 
-Docker（推荐 compose，一行启动）：
+Docker（推荐 compose，一行启动）。需要先把**整个仓库**克隆下来——构建要用仓库根目录的 `Dockerfile`、`app/`、`web/` 等文件，只单独下载 `docker-compose.yml` 是跑不起来的：
 
 ```bash
+git clone https://github.com/dwj0919/oci-pilot.git
+cd oci-pilot
 cp .env.example .env   # 填写 TELEGRAM_BOT_TOKEN / TELEGRAM_ALLOWED_IDS (必填, 否则无法登录)
 docker compose up -d --build
 ```
 
 浏览器打开 `http://你的IP:9528`。数据持久化在 `./data`，升级重建容器不丢。
+
+> 常见报错排查：
+> - `failed to read dockerfile: open Dockerfile: no such file or directory` —— 当前目录不完整（缺 Dockerfile 等文件）。重新克隆整个仓库再启动；已有 `.env` 和 `data/` 的话拷到新目录里即可，不要只补单个文件。
+> - `Image oci-pilot:latest pull access denied ... repository does not exist` —— 这行是噪音。镜像是本地构建的，本来就不在 Docker Hub 上，compose 会先尝试拉取、失败后自动本地构建，不影响启动。
 
 只用裸 Docker 也行：
 
